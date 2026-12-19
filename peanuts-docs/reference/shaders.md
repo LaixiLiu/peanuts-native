@@ -429,6 +429,15 @@ Finding, keying and translating shaders (`packer/shader_split.py`, `dmsh_build.p
 - **Reader:** `packer/formats/ssr_vc2k_main.py` (`scan_main`, `record`), a main reader of `shader_readers.py` (`MAIN`), labels `main#VC2K@<data offset>+<stored size>+<raw size>+<method>`, single-stage programs (`SINGLE_STAGE`). A `main` with no `.shader` bytes is not scanned; a `.shader` member that does not decode to the magic is left. `packer/tests/test_split_vc2k_main.py` covers it.
 - **Found on:** NBA 2K26 1.03 ([`0100CBF022E18000`](../../games/0100CBF022E18000/README.md)): 181 ZIPs in `main`, 488 `.shader` members (209 vertex, 257 pixel, 18 compute, 4 geometry), 344 distinct keys: the UI, post-process and blit shaders. Of the other `main`s on hand none holds such a member (the pull request that added the reader lists them).
 
+### Kha's Haxe serialized shader records in main
+
+<!-- a Kha/HTML5 (Haxe) engine's precompiled NVN programs, serialized as Haxe strings in main's rodata; first met on CrossCode. -->
+
+- **Symptom:** the split prints `shaders: 0 ()` for a game whose RomFS files hold no control section and whose `main` has no GLSLC output, and the pack stops with `The app found no shaders in the game files of <name>, so the game could not draw and was not built` (CrossCode).
+- **Cause:** the game is the Switch port of a Kha/HTML5 engine compiled to C++ from Haxe, and keeps its precompiled NVN programs in the static `kha.Shaders` object, written into `main`'s rodata as Haxe serialized strings `s<length>:<data>` in Haxe's Base64 alphabet (`%` for `+`, `:` for `/`). Decoded, a record is u32 control length, the NVN control section (its own length at +0x20, the code length at +0x704), u32 code length, the code area (SPH word at +0x30), then the uniform names; a record holds one stage and no shader name.
+- **Fix:** `packer/formats/ssr_kha_main.py` (`scan_main`, `b64`), a main reader of `shader_readers.py` (`MAIN`), labels `main#KHA@<offset>`, single-stage programs (`SINGLE_STAGE`). It scans only a `main` that holds `kha.Shaders`; a string's declared length must be exactly its characters, all in the alphabet, and the decoded bytes must be an NVN record whose stage and lengths pass the split's checks. `packer/tests/test_split_kha_main.py` covers it.
+- **Found on:** CrossCode 1.0.19 (`01003D90058FC000`, SDK 16.2.4): 6 shaders (3 pixel, 3 vertex) in `main` (rodata, memory-image offsets `0x2b2413f` to `0x2b29197`), none in the RomFS.
+
 ### Visual Concepts 2K archives (0A index)
 
 - **How it is stored:** the RomFS root holds `0A` and the archives it indexes, `0C` to `3P`: `0A` starts with magic `bf b3 00 aa 00 00 00 00`, version 4, the archive count and the entry count, then one 48-byte row per archive (size / 4, name) and one 16-byte entry per member (a hash, then offset / 4 << 29 | size over the archives laid end to end). The `.iff` members are whole ZIPs whose `*.shader` members are the records of [the main's ZIPs](#visual-concepts-2k-zip-archives-in-main) (Oodle LZNA in the game's files); `2Y` and `3I` are multi-GB audio and video streams.
